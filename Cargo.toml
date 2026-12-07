@@ -1,0 +1,18 @@
+[package]
+name = "memrium-notes"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Notes: Markdown notes with phone sync, drawn with chebrium."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-notes"
+
+[[bin]]
+name = "memrium_notes"
+path = "src/main.rs"
+
+[dependencies]
+chebrium = { git = "https://github.com/Supchik22/chebrium" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
