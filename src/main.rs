@@ -1033,7 +1033,7 @@ impl Notes {
                     }
                     // a thin line between notes, as in Apple Notes
                     if !selected && rows.get(k + 1).is_some_and(|n| matches!(n, Row::Note(j) if open != Some(*j))) {
-                        ui.fill([rr[0] + 13.0, rr[1] + rr[3] + 0.5, rr[2] - 26.0, 1.0], 0.0, ink, 0.07);
+                        chebrium::widgets::hline(ui, [rr[0] + 13.0, rr[1] + rr[3] + 0.5, rr[2] - 26.0, 1.0]);
                     }
                     self.note_rects.push((path.clone(), rr));
                     if hov && ui.click {
