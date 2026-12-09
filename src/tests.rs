@@ -37,7 +37,7 @@ fn sample(tag: &str) -> PathBuf {
             0,
         ),
         ("Home/Shopping list.md", "# Shopping list\n- [ ] Milk\n- [x] Bread\n- [ ] **Coffee** beans #groceries\n- [ ] Apples\n", 1),
-        ("Ideas.md", "# Ideas\nA desk widget that shows the train times #ideas\n\nNotes app: tables, drawing, links between notes.\n", 3),
+        ("Ideas.md", "# Ideas\nA desk widget that shows the train times #ideas\n\nNotes app: tables, drawing, links between notes. See [[Weekend in Lviv]] and [[Shopping list]].\n", 3),
         ("Work/Standup.md", "# Standup\n- Sync with phone works over Link\n- Ship the notes app\n#work\n", 9),
         ("Home/Recipes.md", "# Borscht\nBeets, cabbage, potatoes, carrots, onion, a little vinegar.\n```\n1 h on low heat\n```\n", 40),
     ];
@@ -140,6 +140,18 @@ fn the_window_shows_folders_the_list_and_the_note_in_both_looks() {
         assert_eq!(r.app.shown.len(), 5);
         assert!(r.buf.iter().any(|&b| b != 0));
         r.shot(if dark { "notes-dark.png" } else { "notes-light.png" });
+        // a pinned note goes to the top under its own header
+        if !dark {
+            let ideas = root.join("Ideas.md");
+            r.app.store.toggle_pin(&ideas);
+            r.app.refilter();
+            r.settle(2);
+            assert!(matches!(&r.app.rows[0], Row::Head(h) if h == "Pinned"));
+            r.shot("notes-pinned.png");
+            r.app.store.toggle_pin(&ideas);
+            r.app.refilter();
+            r.settle(2);
+        }
         // the editor with the caret in the checklist: its marks show
         r.click([760.0, 300.0]);
         r.settle(2);

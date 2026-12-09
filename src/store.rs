@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 pub const ATTACH: &str = ".attachments";
 pub const TRASH: &str = ".trash";
+const PINS: &str = ".pinned";
 
 /// One note as the lists show it.
 #[derive(Clone, Debug)]
@@ -22,6 +23,8 @@ pub struct Note {
     /// seconds since 1970
     pub modified: u64,
     pub tags: Vec<String>,
+    /// kept at the top of the list (`.pinned` in the root)
+    pub pinned: bool,
     /// the first picture in it, for the list's thumbnail
     pub image: Option<PathBuf>,
     /// the whole text in lower case, for search
@@ -34,6 +37,8 @@ pub struct Store {
     pub notes: Vec<Note>,
     /// the folders, sorted by name (the root is not one of them)
     pub folders: Vec<String>,
+    /// the pinned notes, as paths from the root
+    pub pins: Vec<String>,
 }
 
 pub fn default_root() -> PathBuf {
@@ -81,7 +86,7 @@ fn read_note(path: &Path, folder: &str) -> Option<Note> {
         _ => None,
     });
     let title = if title.is_empty() { "New Note".to_string() } else { title };
-    Some(Note { path: path.to_path_buf(), folder: folder.to_string(), title, preview, modified: mtime(path), tags: md::tags(&text), image, lower: text.to_lowercase() })
+    Some(Note { path: path.to_path_buf(), folder: folder.to_string(), title, preview, modified: mtime(path), tags: md::tags(&text), pinned: false, image, lower: text.to_lowercase() })
 }
 
 /// A path written in a note, made absolute against the note's folder.
@@ -132,7 +137,8 @@ fn is_note(p: &Path) -> bool {
 impl Store {
     pub fn open(root: PathBuf) -> Store {
         let _ = fs::create_dir_all(&root);
-        let mut s = Store { root, notes: Vec::new(), folders: Vec::new() };
+        let pins = fs::read_to_string(root.join(PINS)).map(|t| t.lines().filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default();
+        let mut s = Store { root, notes: Vec::new(), folders: Vec::new(), pins };
         s.reload();
         s
     }
@@ -166,8 +172,51 @@ impl Store {
         scan(&self.root.join(TRASH), TRASH, &mut notes);
         folders.sort_by_key(|f| f.to_lowercase());
         notes.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.title.cmp(&b.title)));
+        for n in notes.iter_mut() {
+            n.pinned = self.pins.contains(&self.rel(&n.path));
+        }
         self.notes = notes;
         self.folders = folders;
+    }
+
+    /// A note's path from the root, the way pins are kept.
+    fn rel(&self, p: &Path) -> String {
+        p.strip_prefix(&self.root).unwrap_or(p).to_string_lossy().into_owned()
+    }
+
+    fn write_pins(&self) {
+        let _ = fs::write(self.root.join(PINS), self.pins.join("\n") + "\n");
+    }
+
+    pub fn is_pinned(&self, p: &Path) -> bool {
+        self.pins.contains(&self.rel(p))
+    }
+
+    /// Pin a note to the top of the lists, or let it go.
+    pub fn toggle_pin(&mut self, p: &Path) {
+        let r = self.rel(p);
+        if let Some(i) = self.pins.iter().position(|x| *x == r) {
+            self.pins.remove(i);
+        } else {
+            self.pins.push(r);
+        }
+        self.write_pins();
+        let on = self.is_pinned(p);
+        for n in self.notes.iter_mut().filter(|n| n.path == p) {
+            n.pinned = on;
+        }
+    }
+
+    /// A pinned note that was renamed or moved stays pinned.
+    fn repin(&mut self, from: &Path, to: &Path) {
+        let (a, b) = (self.rel(from), self.rel(to));
+        if a == b {
+            return;
+        }
+        if let Some(i) = self.pins.iter().position(|x| *x == a) {
+            self.pins[i] = b;
+            self.write_pins();
+        }
     }
 
     pub fn dir_of(&self, folder: &str) -> PathBuf {
@@ -265,6 +314,7 @@ impl Store {
         let ext = path.extension().map_or("md".to_string(), |s| s.to_string_lossy().into_owned());
         let to = unique(&to_dir, &stem, &ext);
         fs::rename(path, &to).or_else(|_| fs::copy(path, &to).and_then(|_| fs::remove_file(path)))?;
+        self.repin(path, &to);
         self.reload();
         Ok(to)
     }
@@ -312,13 +362,15 @@ impl Store {
             let ext = path.extension().map_or("md".to_string(), |s| s.to_string_lossy().into_owned());
             let to = unique(&dir, &want, &ext);
             if fs::rename(path, &to).is_ok() {
+                self.repin(path, &to);
                 at = to;
             }
         }
         // the list follows without reading every note again
         let folder = self.notes.iter().find(|n| n.path == path).map(|n| n.folder.clone()).unwrap_or_default();
         self.notes.retain(|n| n.path != path);
-        if let Some(n) = read_note(&at, &folder) {
+        if let Some(mut n) = read_note(&at, &folder) {
+            n.pinned = self.is_pinned(&at);
             self.notes.insert(0, n);
         }
         Ok(at)
@@ -408,6 +460,27 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_note_stays_pinned_through_a_rename_a_move_and_a_restart() {
+        let root = temp("pin");
+        let mut s = Store::open(root.clone());
+        let p = s.create("").unwrap();
+        let p = s.save(&p, "# First title\nbody").unwrap();
+        s.toggle_pin(&p);
+        assert!(s.is_pinned(&p));
+        // the title changes, so the file is renamed
+        let p = s.save(&p, "# Second title\nbody").unwrap();
+        assert!(s.is_pinned(&p), "pinned after a rename");
+        s.create_folder("Work").unwrap();
+        let p = s.move_note(&p, "Work").unwrap();
+        assert!(s.is_pinned(&p), "pinned after a move");
+        let s2 = Store::open(root.clone());
+        assert!(s2.notes.iter().any(|n| n.pinned && n.title == "Second title"), "pinned after a restart");
+        let mut s = s2;
+        s.toggle_pin(&p);
+        assert!(!s.is_pinned(&p));
+    }
+
+    #[test]
     fn notes_are_named_after_their_titles_and_move_with_their_pictures() {
         let root = temp("save");
         let mut s = Store::open(root.clone());
@@ -441,7 +514,7 @@ mod tests {
 
     #[test]
     fn search_takes_words_and_tags() {
-        let n = Note { path: "a.md".into(), folder: String::new(), title: "Trip".into(), preview: String::new(), modified: 0, tags: vec!["travel/italy".into()], image: None, lower: "# trip\nrome and milan #travel/italy".into() };
+        let n = Note { path: "a.md".into(), folder: String::new(), title: "Trip".into(), preview: String::new(), modified: 0, pinned: false, tags: vec!["travel/italy".into()], image: None, lower: "# trip\nrome and milan #travel/italy".into() };
         assert!(Store::matches(&n, "Rome milan"));
         assert!(!Store::matches(&n, "rome paris"));
         assert!(Store::matches(&n, "#travel"));

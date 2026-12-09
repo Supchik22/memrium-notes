@@ -72,6 +72,8 @@ pub struct Out {
     pub open: Option<String>,
     /// a tag that was clicked
     pub tag: Option<String>,
+    /// a `[[Title]]` link that was clicked: the title of the note to open
+    pub note: Option<String>,
     /// the editor was pressed (it takes the keyboard)
     pub focus: bool,
 }
@@ -1172,6 +1174,8 @@ impl Editor {
                                 let word: String = chars[pc.start..pc.end].iter().collect::<String>().trim().to_string();
                                 if pc.style & style::TAG != 0 {
                                     out.tag = Some(word.trim_start_matches('#').to_lowercase());
+                                } else if pc.start > 1 && chars[pc.start - 1] == '[' && chars[pc.start - 2] == '[' {
+                                    out.note = Some(word);
                                 } else if pc.start > 0 && chars[pc.start - 1] == '[' {
                                     let rest: String = chars[pc.end..].iter().collect();
                                     out.open = rest.strip_prefix("](").and_then(|r| r.split(')').next()).map(|u| u.to_string());

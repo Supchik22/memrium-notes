@@ -67,6 +67,7 @@ mod cmd {
     pub const DELETE_FOLDER: u32 = 51;
     pub const EMPTY_TRASH: u32 = 52;
     pub const RESTORE: u32 = 53;
+    pub const PIN: u32 = 54;
     /// "Move to" a folder: this plus the folder's index (+ 0 = the top level)
     pub const MOVE_TO: u32 = 1000;
 }
@@ -274,8 +275,17 @@ impl Notes {
             .collect();
         self.rows.clear();
         let mut last = String::new();
-        for &i in &self.shown {
-            let g = group_of(self.store.notes[i].modified, now);
+        // pinned notes first, under a header of their own, then the rest by the day
+        let mut order: Vec<usize> = self.shown.iter().copied().filter(|&i| self.store.notes[i].pinned).collect();
+        let pinned = order.len();
+        order.extend(self.shown.iter().copied().filter(|&i| !self.store.notes[i].pinned));
+        self.shown = order;
+        for (k, &i) in self.shown.iter().enumerate() {
+            if k == 0 && pinned > 0 {
+                self.rows.push(Row::Head(tr("Pinned").into_owned()));
+                last = tr("Pinned").into_owned();
+            }
+            let g = if k < pinned { tr("Pinned").into_owned() } else { group_of(self.store.notes[i].modified, now) };
             if g != last {
                 self.rows.push(Row::Head(g.clone()));
                 last = g;
@@ -575,6 +585,12 @@ impl Notes {
                     self.delete_note(&p);
                 }
             }
+            cmd::PIN => {
+                if let Some(p) = self.menu_note.take().or_else(|| self.open.clone()) {
+                    self.store.toggle_pin(&p);
+                    self.refilter();
+                }
+            }
             cmd::SHOW_IN_FILES => {
                 if let Some(p) = self.menu_note.take().or_else(|| self.open.clone()) {
                     let files = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("memrium_files"))).filter(|p| p.exists()).unwrap_or_else(|| "memrium_files".into());
@@ -683,7 +699,7 @@ impl Notes {
             let items = if trash {
                 vec![Item::new(cmd::RESTORE, "Restore").icon("undo-2"), Item::sep(), Item::new(cmd::DELETE, "Delete Forever").icon("trash-2").danger()]
             } else {
-                vec![Item::parent("Move to", self.move_items(&p)), Item::new(cmd::SHOW_IN_FILES, "Show in Files").icon("folder-open"), Item::sep(), Item::new(cmd::DELETE, "Delete").icon("trash-2").danger()]
+                vec![Item::new(cmd::PIN, if self.store.is_pinned(&p) { "Unpin Note" } else { "Pin Note" }).icon("pin"), Item::parent("Move to", self.move_items(&p)), Item::new(cmd::SHOW_IN_FILES, "Show in Files").icon("folder-open"), Item::sep(), Item::new(cmd::DELETE, "Delete").icon("trash-2").danger()]
             };
             self.menu_note = Some(p);
             self.menu = Some(PopMenu::new(at, items));
@@ -1113,12 +1129,31 @@ impl Notes {
             if let Some(o) = out.open {
                 open_external(&o);
             }
+            if let Some(t) = out.note {
+                self.open_by_title(&t);
+            }
         } else {
             let msg = if self.store.notes.iter().all(|n| n.folder == TRASH) { "Make a note with the pen button or Ctrl+N" } else { "No note is open" };
             ui.glyph(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 - 30.0, 40.0, "sticky-note", ink, 0.18);
             ui.text(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 + 14.0, msg, 13.5, false, ink, 0.45, Align::Center);
         }
         used
+    }
+
+    /// A `[[Title]]` link: the note with that title opens (the list is switched to show it), or the user is told there is none.
+    fn open_by_title(&mut self, title: &str) {
+        let want = title.trim().to_lowercase();
+        let found = self.store.notes.iter().find(|n| n.folder != TRASH && n.title.to_lowercase() == want).map(|n| n.path.clone());
+        match found {
+            Some(p) => {
+                if !self.shown.iter().any(|&i| self.store.notes[i].path == p) {
+                    self.query.clear();
+                    self.go(Place::All);
+                }
+                self.open_note(&p);
+            }
+            None => self.say(format!("{} “{}”", tr("No note called"), title.trim())),
+        }
     }
 
     fn take_news(&mut self) {
@@ -1417,6 +1452,7 @@ impl App for Notes {
                     Item::new(cmd::ATTACH, "Attach File…").icon("file-plus"),
                     Item::new(cmd::SYNC_NOW, "Sync with Phone").icon("smartphone").enabled(self.syncer.as_ref().is_some_and(|s| !s.status().devices.is_empty())),
                     Item::sep(),
+                    Item::new(cmd::PIN, "Pin Note").icon("pin").enabled(has),
                     Item::new(cmd::SHOW_IN_FILES, "Show in Files").enabled(has),
                     Item::new(cmd::DELETE, "Delete Note").icon("trash-2").enabled(has),
                 ],

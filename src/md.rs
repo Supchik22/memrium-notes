@@ -257,6 +257,18 @@ fn inline(c: &[char], from: usize, to: usize, st: u8, out: &mut Vec<Span>) {
         if took {
             continue;
         }
+        // a link to another note: [[Title]]
+        if ch == '[' && i + 1 < to && c[i + 1] == '[' {
+            if let Some(end) = (i + 2..to.saturating_sub(1)).find(|&j| c[j] == ']' && c[j + 1] == ']').filter(|&j| j > i + 2) {
+                push(out, plain, i, st, false);
+                push(out, i, i + 2, st, true);
+                push(out, i + 2, end, st | style::LINK, false);
+                push(out, end, end + 2, st, true);
+                i = end + 2;
+                plain = i;
+                continue;
+            }
+        }
         // a link: [text](address)
         if ch == '[' {
             if let Some(mid) = (i + 1..to).find(|&j| c[j] == ']').filter(|&j| j + 1 < to && c[j + 1] == '(') {
@@ -384,6 +396,16 @@ mod tests {
         assert_eq!(at, s.chars().count());
         assert!(spans("snake_case_name", 0, false).iter().all(|x| x.style == 0));
         assert!(spans("2 * 3 * 4", 0, false).iter().all(|x| x.style == 0));
+    }
+
+    #[test]
+    fn a_double_bracket_is_a_link_to_a_note() {
+        let sp = spans("see [[Weekend in Lviv]] now", 0, false);
+        let link = sp.iter().find(|s| s.style & style::LINK != 0 && !s.mark).expect("a link span");
+        assert_eq!((link.start, link.end), (6, 21));
+        assert!(sp.iter().filter(|s| s.mark).count() == 2, "the brackets are marks");
+        // an ordinary link and a lone bracket are not it
+        assert!(spans("[a](b) [c", 0, false).iter().all(|s| s.start != 2 || s.end != 3 || s.mark || s.style & style::LINK != 0));
     }
 
     #[test]
